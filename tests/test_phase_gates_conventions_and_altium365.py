@@ -471,6 +471,40 @@ def test_a_change_without_confirm_sends_nothing(tools):
     assert refused["ok"] is False
 
 
+def test_life_cycle_changes_are_built_per_kind_and_need_confirm(tools):
+    name, text = altium365.life_cycle_operation("component", "C1", "T1", " retire ")
+    assert name == "desUpdateComponentLifeCycleState"
+    assert text.startswith("mutation { desUpdateComponentLifeCycleState(input: {")
+    assert '"componentId": "C1"' in text or 'componentId: "C1"' in text
+    assert "retire" in text
+    assert "symbolId" in altium365.life_cycle_operation("symbol", "S1", "T1")[1]
+    assert "footprintId" in altium365.life_cycle_operation("footprint", "F1", "T1")[1]
+    assert "comment" not in altium365.life_cycle_operation("symbol", "S1", "T1")[1]
+    for bad in (("part", "x", "t"), ("component", "", "t"), ("component", "x", "")):
+        with pytest.raises(altium365.Altium365Error):
+            altium365.life_cycle_operation(*bad)
+    preview = asyncio.run(tools.get("altium365_set_life_cycle_state").fn(
+        "component", "C1", "T1"))
+    assert preview["sent"] is False and "desUpdateComponentLifeCycleState" in preview["would_send"]
+    refused = asyncio.run(tools.get("altium365_set_life_cycle_state").fn("part", "C1", "T1"))
+    assert refused["ok"] is False
+
+
+def test_life_cycle_transitions_are_listed_and_filtered_by_content_type():
+    reply = {"desLifeCycleDefinitions": [
+        {"name": "Component Lifecycle", "contentTypes": ["COMPONENT"], "stateTransitions": [
+            {"lifeCycleStateTransitionId": "T9", "name": "Obsolete Draft Component",
+             "lifeCycleStateBefore": {"name": "Draft"},
+             "lifeCycleStateAfter": {"name": "Obsolete"}}]},
+        {"name": "Generic Lifecycle", "contentTypes": ["SYMBOL"], "stateTransitions": []}]}
+    session, _requests = _session(lambda b: {"data": reply})
+    found = session.list_life_cycle_transitions("https://w/", "component")
+    assert [d["definition"] for d in found] == ["Component Lifecycle"]
+    assert found[0]["transitions"] == [{"id": "T9", "name": "Obsolete Draft Component",
+                                        "from": "Draft", "to": "Obsolete"}]
+    assert len(session.list_life_cycle_transitions("https://w/")) == 2
+
+
 def test_a_workspace_off_the_allow_list_is_refused():
     session, requests = _session(lambda b: {}, altium365.Altium365Config(
         domain="d", workspace_token="t", allowed_workspaces=("https://ok/",)))

@@ -1309,7 +1309,8 @@ _RECIPES: tuple[dict[str, Any], ...] = (
                 "altium365_list_projects", "altium365_list_components",
                 "altium365_run_query", "altium365_describe_type",
                 "altium365_publish_library_file", "altium365_release_component",
-                "altium365_set_component_parameters"],
+                "altium365_set_component_parameters",
+                "altium365_list_life_cycle_transitions", "altium365_set_life_cycle_state"],
         "avoid": [],
         "note": ("Set up with EDA_AGENT_ALTIUM365_DOMAIN and EDA_AGENT_ALTIUM365_TOKEN, "
                  "or Nexar with eda-agent altium365-login. Changes need confirm=True."),

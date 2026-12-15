@@ -105,6 +105,9 @@ def read_environment(env: Optional[dict] = None) -> Altium365Config:
 # --- what is sent -----------------------------------------------------------
 
 _READS = {
+    "life_cycles": ("query($ws: String!) { desLifeCycleDefinitions(workspaceUrl: $ws) "
+                    "{ name contentTypes stateTransitions { lifeCycleStateTransitionId name "
+                    "lifeCycleStateBefore { name } lifeCycleStateAfter { name } } } }"),
     "workspaces": "query { desWorkspaceInfos { url workspaceId name description } }",
     "projects": ("query($ws: String!, $after: String) { desProjects(workspaceUrl: $ws, "
                  "after: $after) { totalCount pageInfo { hasNextPage endCursor } "
@@ -131,7 +134,10 @@ READ_FIELDS = (("Query", "desWorkspaceInfos"), ("Query", "desProjects"),
 CHANGES = {"publish_symbol": ("Mutation", "desCreateSymbol"),
            "publish_footprint": ("Mutation", "desCreateFootprint"),
            "release_component": ("Mutation", "desReleaseComponent"),
-           "set_parameters": ("Mutation", "desUpdateComponentRevisionParameters")}
+           "set_parameters": ("Mutation", "desUpdateComponentRevisionParameters"),
+           "set_life_cycle_state": ("Mutation", "desUpdateComponentLifeCycleState"),
+           "set_symbol_life_cycle_state": ("Mutation", "desUpdateSymbolLifeCycleState"),
+           "set_footprint_life_cycle_state": ("Mutation", "desUpdateFootprintLifeCycleState")}
 
 
 def refuse_changes(query: str) -> None:
@@ -211,6 +217,33 @@ def parameters_operation(component_id: str, parameters: list[dict], note: str,
                            for p in parameters]}
     return ("mutation { desUpdateComponentRevisionParameters(input: " + gql_value(spec)
             + ") { componentId } }")
+
+
+#: Per kind: the mutation, and the name of its id input. Altium 365 has no
+#: delete for a released item; a life-cycle transition (for example to
+#: Obsolete) is how one is retired.
+LIFE_CYCLE = {"component": ("desUpdateComponentLifeCycleState", "componentId",
+                            "set_life_cycle_state"),
+              "symbol": ("desUpdateSymbolLifeCycleState", "symbolId",
+                         "set_symbol_life_cycle_state"),
+              "footprint": ("desUpdateFootprintLifeCycleState", "footprintId",
+                            "set_footprint_life_cycle_state")}
+
+
+def life_cycle_operation(kind: str, item_id: str, transition_id: str,
+                         comment: str = "") -> tuple[str, str]:
+    """(schema field, operation) moving a component, symbol or footprint
+    through one life-cycle transition."""
+    if kind not in LIFE_CYCLE:
+        raise Altium365Error("kind is component, symbol or footprint")
+    if not item_id or not transition_id:
+        raise Altium365Error("an item id and a life-cycle transition id are needed")
+    name, id_field, _change = LIFE_CYCLE[kind]
+    spec = {id_field: item_id, "lifeCycleStateTransitionId": transition_id}
+    if comment.strip():
+        spec["comment"] = comment.strip()
+    return name, ("mutation { " + name + "(input: " + gql_value(spec)
+                  + ") { errors { message } } }")
 
 
 def reported_errors(data: dict, name: str) -> list[str]:
@@ -523,6 +556,27 @@ class Altium365Session:
                 break
             cursor = more["endCursor"]
         return kept
+
+    def list_life_cycle_transitions(self, workspace_url: str,
+                                    content_type: str = "") -> list[dict]:
+        """Life-cycle definitions of a workspace with their transitions
+        (id, name, from state, to state). ``content_type`` (for example
+        COMPONENT, SYMBOL, PCB_COMPONENT) keeps the definitions for it."""
+        data = self.read(_READS["life_cycles"], {"ws": self.permitted(workspace_url)})
+        wanted = content_type.strip().upper()
+        found = []
+        for definition in data.get("desLifeCycleDefinitions") or []:
+            if wanted and wanted not in (definition.get("contentTypes") or []):
+                continue
+            found.append({
+                "definition": definition.get("name"),
+                "content_types": definition.get("contentTypes") or [],
+                "transitions": [
+                    {"id": t.get("lifeCycleStateTransitionId"), "name": t.get("name"),
+                     "from": (t.get("lifeCycleStateBefore") or {}).get("name"),
+                     "to": (t.get("lifeCycleStateAfter") or {}).get("name")}
+                    for t in definition.get("stateTransitions") or []]})
+        return found
 
     def get_component(self, component_id: str) -> dict:
         part = self.read(_READS["component"], {"id": component_id}).get("desComponentById")

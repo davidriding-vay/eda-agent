@@ -313,10 +313,12 @@ NOT_APPLICABLE: dict[str, str] = {
     **{name: _A365 for name in (
         "altium365_check_setup", "altium365_describe_type", "altium365_get_component",
         "altium365_get_project", "altium365_list_components",
-        "altium365_list_library_folders", "altium365_list_projects",
+        "altium365_list_library_folders", "altium365_list_life_cycle_transitions",
+        "altium365_list_projects",
         "altium365_list_workspaces", "altium365_publish_library_file",
         "altium365_read_object", "altium365_release_component", "altium365_run_query",
-        "altium365_set_component_parameters", "lib_find_vault_components",
+        "altium365_set_component_parameters", "altium365_set_life_cycle_state",
+        "lib_find_vault_components",
         "lib_get_vault_component", "lib_get_vault_name", "sch_place_vault_components")},
     # DbLib / IntLib
     **{name: _DBLIB for name in (

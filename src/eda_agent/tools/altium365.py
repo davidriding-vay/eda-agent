@@ -212,3 +212,45 @@ def register_altium365_tools(mcp) -> None:
                 raise Altium365Error("the change returned no new component id")
             return {"sent": True, "new_component_id": revised}
         return await _answer(send)
+
+    @mcp.tool()
+    async def altium365_list_life_cycle_transitions(
+            workspace_url: str, content_type: str = "") -> dict[str, Any]:
+        """Life-cycle definitions of a workspace and their transitions (id,
+        name, from state, to state). ``content_type`` keeps the definitions
+        for one kind of item: COMPONENT, SYMBOL or PCB_COMPONENT (footprint).
+        The transition ids are what altium365_set_life_cycle_state takes."""
+        return await _answer(lambda: {"definitions": _session().list_life_cycle_transitions(
+            workspace_url, content_type)})
+
+    @mcp.tool()
+    async def altium365_set_life_cycle_state(
+            kind: str, item_id: str, transition_id: str, comment: str = "",
+            confirm: bool = False) -> dict[str, Any]:
+        """Move a managed component, symbol or footprint through one
+        life-cycle transition (for example Draft to Obsolete). Altium 365 has
+        no delete for a released item; this is how one is retired.
+
+        ``kind`` is component, symbol or footprint; ``item_id`` is that item's
+        id; ``transition_id`` comes from altium365_list_life_cycle_transitions
+        and must start at the item's present state. Without ``confirm`` this
+        shows what would be sent.
+        """
+        from ..altium365 import (LIFE_CYCLE, Altium365Error, life_cycle_operation,
+                                 reported_errors)
+        try:
+            name, operation = life_cycle_operation(kind, item_id, transition_id, comment)
+        except Altium365Error as exc:
+            return {"ok": False, "reason": str(exc)}
+        if not confirm:
+            return _preview(operation, "changed")
+
+        def send() -> dict:
+            session = _session()
+            session.require_change(LIFE_CYCLE[kind][2])
+            problems = reported_errors(session.run_change(operation), name)
+            if problems:
+                raise Altium365Error(name + ": " + "; ".join(problems))
+            return {"sent": True, "kind": kind, "item_id": item_id,
+                    "transition_id": transition_id}
+        return await _answer(send)
