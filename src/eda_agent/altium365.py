@@ -135,6 +135,9 @@ CHANGES = {"publish_symbol": ("Mutation", "desCreateSymbol"),
            "publish_footprint": ("Mutation", "desCreateFootprint"),
            "release_component": ("Mutation", "desReleaseComponent"),
            "set_parameters": ("Mutation", "desUpdateComponentRevisionParameters"),
+           "set_component_symbol": ("Mutation", "desUpdateComponentSymbol"),
+           "add_component_footprint": ("Mutation", "desAddFootprintToComponent"),
+           "remove_component_footprint": ("Mutation", "desRemoveFootprintFromComponent"),
            "set_life_cycle_state": ("Mutation", "desUpdateComponentLifeCycleState"),
            "set_symbol_life_cycle_state": ("Mutation", "desUpdateSymbolLifeCycleState"),
            "set_footprint_life_cycle_state": ("Mutation", "desUpdateFootprintLifeCycleState")}
@@ -242,6 +245,32 @@ def life_cycle_operation(kind: str, item_id: str, transition_id: str,
     spec = {id_field: item_id, "lifeCycleStateTransitionId": transition_id}
     if comment.strip():
         spec["comment"] = comment.strip()
+    return name, ("mutation { " + name + "(input: " + gql_value(spec)
+                  + ") { errors { message } } }")
+
+
+#: Edits of a managed component's links: the mutation and the input field of
+#: the linked item. A component is revised, never deleted or recreated.
+COMPONENT_LINKS = {"set_symbol": ("desUpdateComponentSymbol", "symbolId",
+                                  "set_component_symbol"),
+                   "add_footprint": ("desAddFootprintToComponent", "footprintId",
+                                     "add_component_footprint"),
+                   "remove_footprint": ("desRemoveFootprintFromComponent", "footprintId",
+                                        "remove_component_footprint")}
+
+
+def component_link_operation(action: str, component_id: str, item_id: str = "",
+                             add_at_index: Optional[int] = None) -> tuple[str, str]:
+    """(schema field, operation) pointing a component at another symbol or
+    adding or removing one of its footprints."""
+    if action not in COMPONENT_LINKS:
+        raise Altium365Error("action is set_symbol, add_footprint or remove_footprint")
+    if not component_id or not item_id:
+        raise Altium365Error("a component id and the symbol or footprint id are needed")
+    name, id_field, _change = COMPONENT_LINKS[action]
+    spec = {"componentId": component_id, id_field: item_id}
+    if action == "add_footprint" and add_at_index is not None:
+        spec["addAtIndex"] = int(add_at_index)
     return name, ("mutation { " + name + "(input: " + gql_value(spec)
                   + ") { errors { message } } }")
 

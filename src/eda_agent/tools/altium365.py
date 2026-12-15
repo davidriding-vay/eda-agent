@@ -254,3 +254,33 @@ def register_altium365_tools(mcp) -> None:
             return {"sent": True, "kind": kind, "item_id": item_id,
                     "transition_id": transition_id}
         return await _answer(send)
+
+    @mcp.tool()
+    async def altium365_set_component_links(
+            action: str, component_id: str, item_id: str, add_at_index: Optional[int] = None,
+            confirm: bool = False) -> dict[str, Any]:
+        """Change what a managed component is linked to: ``action`` is
+        set_symbol (item_id is the symbol revision id), add_footprint or
+        remove_footprint (item_id is the footprint revision id). Use the
+        component id that altium365_set_component_parameters returned for the
+        new revision. Without ``confirm`` this shows what would be sent."""
+        from ..altium365 import (COMPONENT_LINKS, Altium365Error, component_link_operation,
+                                 reported_errors)
+        try:
+            name, operation = component_link_operation(action, component_id, item_id,
+                                                       add_at_index)
+        except Altium365Error as exc:
+            return {"ok": False, "reason": str(exc)}
+        if not confirm:
+            return _preview(operation, "changed")
+
+        def send() -> dict:
+            session = _session()
+            session.require_change(COMPONENT_LINKS[action][2])
+            problems = reported_errors(session.run_change(operation), name)
+            if problems:
+                raise Altium365Error(name + ": " + "; ".join(problems))
+            return {"sent": True, "action": action, "component_id": component_id,
+                    "item_id": item_id}
+        return await _answer(send)
+

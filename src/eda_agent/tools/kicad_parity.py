@@ -317,7 +317,8 @@ NOT_APPLICABLE: dict[str, str] = {
         "altium365_list_projects",
         "altium365_list_workspaces", "altium365_publish_library_file",
         "altium365_read_object", "altium365_release_component", "altium365_run_query",
-        "altium365_set_component_parameters", "altium365_set_life_cycle_state",
+        "altium365_set_component_links", "altium365_set_component_parameters",
+        "altium365_set_life_cycle_state",
         "lib_find_vault_components",
         "lib_get_vault_component", "lib_get_vault_name", "sch_place_vault_components")},
     # DbLib / IntLib

@@ -505,6 +505,21 @@ def test_life_cycle_transitions_are_listed_and_filtered_by_content_type():
     assert len(session.list_life_cycle_transitions("https://w/")) == 2
 
 
+def test_component_link_changes_are_built_and_need_confirm(tools):
+    name, text = altium365.component_link_operation("set_symbol", "C1", "S1")
+    assert name == "desUpdateComponentSymbol" and "symbolId" in text
+    text = altium365.component_link_operation("add_footprint", "C1", "F1", 0)[1]
+    assert "footprintId" in text and "addAtIndex: 0" in text
+    assert "desRemoveFootprintFromComponent" in altium365.component_link_operation(
+        "remove_footprint", "C1", "F1")[1]
+    for bad in (("copy", "C1", "x"), ("set_symbol", "", "x"), ("set_symbol", "C1", "")):
+        with pytest.raises(altium365.Altium365Error):
+            altium365.component_link_operation(*bad)
+    preview = asyncio.run(tools.get("altium365_set_component_links").fn(
+        "set_symbol", "C1", "S1"))
+    assert preview["sent"] is False and "desUpdateComponentSymbol" in preview["would_send"]
+
+
 def test_a_workspace_off_the_allow_list_is_refused():
     session, requests = _session(lambda b: {}, altium365.Altium365Config(
         domain="d", workspace_token="t", allowed_workspaces=("https://ok/",)))
