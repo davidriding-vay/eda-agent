@@ -522,7 +522,12 @@ class Altium365Session:
         store_login(cfg.saved_login, renewed)
         return renewed["access_token"]
 
-    def _send(self, operation: str, variables: Optional[dict]) -> dict:
+    def _send(self, operation: str, variables: Optional[dict],
+              change: bool = False) -> dict:
+        """POST one operation. A change (mutation) is not sent again after a
+        502/504: the gateway can time out after the server has applied it, and
+        a second send then fails ("already the latest revision") although the
+        first one worked."""
         payload = json.dumps({"query": operation, "variables": variables or {}}).encode()
         waits = list(self._BACKOFF_S)
         while True:
@@ -535,13 +540,19 @@ class Altium365Session:
                     answer = json.loads(reply.read())
                 break
             except urllib.error.HTTPError as exc:
-                if exc.code in (429, 502, 503, 504) and waits:
+                again = (429, 503) if change else (429, 502, 503, 504)
+                if exc.code in again and waits:
                     self._pause(waits.pop(0))
                     continue
                 if exc.code in (401, 403):
                     raise Altium365Error(f"Altium 365 did not accept the token "
                                          f"(HTTP {exc.code})") from exc
                 text = exc.read()[:300].decode(errors="replace")
+                if change and exc.code in (502, 504):
+                    raise Altium365Error(
+                        f"Altium 365 answered HTTP {exc.code} to a change; it may "
+                        f"have been applied all the same: read the item back "
+                        f"before sending it again. {text}") from exc
                 raise Altium365Error(f"Altium 365 answered HTTP {exc.code}: {text}") from exc
         problems = answer.get("errors") or []
         if problems:
@@ -720,7 +731,7 @@ class Altium365Session:
 
     def run_change(self, operation: str, variables: Optional[dict] = None) -> dict:
         """One of the fixed operations above, never answered from memory."""
-        return self._send(operation, variables)
+        return self._send(operation, variables, change=True)
 
     def upload_file(self, path: Path) -> str:
         """Upload a library file for a publish; the id it returns lasts a day."""

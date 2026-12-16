@@ -396,6 +396,21 @@ def test_busy_answers_are_retried_and_then_given_up_on():
     assert len(requests) == 4           # three retries after the first
 
 
+def test_a_change_is_not_sent_again_after_a_gateway_timeout():
+    # The gateway can time out after the server applied the change; a second
+    # send then fails with "already the latest revision" (seen 2026-12-16).
+    late = urllib.error.HTTPError("u", 504, "late", {}, io.BytesIO(b"late"))
+    session, requests = _session(lambda b: late)
+    with pytest.raises(altium365.Altium365Error, match="may have been applied"):
+        session.run_change("mutation { x }")
+    assert len(requests) == 1
+    busy = urllib.error.HTTPError("u", 503, "busy", {}, io.BytesIO(b"busy"))
+    session, requests = _session(lambda b: busy)
+    with pytest.raises(altium365.Altium365Error, match="HTTP 503"):
+        session.run_change("mutation { x }")
+    assert len(requests) == 4           # 503 is refused before work: retried
+
+
 def test_reading_queries_refuse_changes_and_changes_are_built_safely():
     with pytest.raises(altium365.Altium365Error):
         altium365.refuse_changes("query { a } mutation { b }")
