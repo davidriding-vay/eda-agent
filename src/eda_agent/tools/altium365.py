@@ -256,6 +256,73 @@ def register_altium365_tools(mcp) -> None:
         return await _answer(send)
 
     @mcp.tool()
+    async def altium365_update_library_file(kind: str, item_id: str, file_path: str,
+                                            release_note: str = "",
+                                            confirm: bool = False) -> dict[str, Any]:
+        """Publish a NEW REVISION of an existing symbol (.SchLib) or footprint
+        (.PcbLib): the item keeps its name, Altium 365 adds the next revision
+        (desUpdateSymbol / desUpdateFootprint). ``item_id`` is the symbol or
+        footprint revision id as a query returns it. Components keep the
+        revision they link until altium365_upgrade_components_to_latest (or a
+        component revision) moves them. Without ``confirm`` this shows what
+        would be sent."""
+        from ..altium365 import Altium365Error, reported_errors, update_operation
+        source = Path(file_path)
+        if not source.is_file() or source.suffix.lower() not in (".schlib", ".pcblib"):
+            return {"ok": False, "reason": "file_path names an existing .SchLib or .PcbLib"}
+        try:
+            field_name, operation = update_operation(kind)
+        except Altium365Error as exc:
+            return {"ok": False, "reason": str(exc)}
+        values = {"id": item_id, "fileId": "<the uploaded file>",
+                  "relativePath": f"Released/{source.name}", "note": release_note or None}
+        if not confirm:
+            return _preview(operation, "revised", variables=values)
+
+        def send() -> dict:
+            session = _session()
+            session.require_change(f"update_{kind}")
+            values["fileId"] = session.upload_file(source)
+            data = session.run_change(operation, values)
+            made = (data.get(field_name) or {}).get("id")
+            problems = reported_errors(data, field_name)
+            if problems or not made:
+                raise Altium365Error(f"{field_name} revised nothing: "
+                                     + "; ".join(problems or ["no id came back"]))
+            return {"sent": True, "id": made, "file_id": values["fileId"]}
+        return await _answer(send)
+
+    @mcp.tool()
+    async def altium365_upgrade_components_to_latest(kind: str, item_id: str,
+                                                     component_name: str = "",
+                                                     confirm: bool = False) -> dict[str, Any]:
+        """Move the components that use a symbol or footprint to its latest
+        revision (desUpgradeComponentsToLatestSymbol / ...Footprint); each
+        upgraded component gets a new revision. ``component_name`` (the item
+        name, e.g. CMP-00601) limits it to one component. Without ``confirm``
+        this shows what would be sent."""
+        from ..altium365 import Altium365Error, reported_errors, upgrade_operation
+        try:
+            field_name, operation = upgrade_operation(kind, item_id, component_name)
+        except Altium365Error as exc:
+            return {"ok": False, "reason": str(exc)}
+        if not confirm:
+            return _preview(operation, "upgraded")
+
+        def send() -> dict:
+            session = _session()
+            session.require_change(f"upgrade_to_latest_{kind}")
+            data = session.run_change(operation)
+            result = data.get(field_name) or {}
+            problems = reported_errors(data, field_name)
+            if problems:
+                raise Altium365Error(field_name + ": " + "; ".join(problems))
+            return {"sent": True, **{k: result.get(k) for k in (
+                "upgradedCount", "failedCount", "totalProcessed",
+                "upgradedComponentIds", "failedComponentIds")}}
+        return await _answer(send)
+
+    @mcp.tool()
     async def altium365_set_component_links(
             action: str, component_id: str, item_id: str, add_at_index: Optional[int] = None,
             confirm: bool = False) -> dict[str, Any]:

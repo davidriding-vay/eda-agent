@@ -140,7 +140,11 @@ CHANGES = {"publish_symbol": ("Mutation", "desCreateSymbol"),
            "remove_component_footprint": ("Mutation", "desRemoveFootprintFromComponent"),
            "set_life_cycle_state": ("Mutation", "desUpdateComponentLifeCycleState"),
            "set_symbol_life_cycle_state": ("Mutation", "desUpdateSymbolLifeCycleState"),
-           "set_footprint_life_cycle_state": ("Mutation", "desUpdateFootprintLifeCycleState")}
+           "set_footprint_life_cycle_state": ("Mutation", "desUpdateFootprintLifeCycleState"),
+           "update_symbol": ("Mutation", "desUpdateSymbol"),
+           "update_footprint": ("Mutation", "desUpdateFootprint"),
+           "upgrade_to_latest_symbol": ("Mutation", "desUpgradeComponentsToLatestSymbol"),
+           "upgrade_to_latest_footprint": ("Mutation", "desUpgradeComponentsToLatestFootprint")}
 
 
 def refuse_changes(query: str) -> None:
@@ -231,6 +235,46 @@ LIFE_CYCLE = {"component": ("desUpdateComponentLifeCycleState", "componentId",
                          "set_symbol_life_cycle_state"),
               "footprint": ("desUpdateFootprintLifeCycleState", "footprintId",
                             "set_footprint_life_cycle_state")}
+
+
+#: Per kind: the mutation revising an existing symbol or footprint from a file,
+#: and its id input. The item keeps its name; Altium 365 adds a revision.
+UPDATE = {"symbol": ("desUpdateSymbol", "symbolId"),
+          "footprint": ("desUpdateFootprint", "footprintId")}
+
+
+def update_operation(kind: str) -> tuple[str, str]:
+    """(schema field, operation) adding a revision to an existing symbol or
+    footprint from a file."""
+    if kind not in UPDATE:
+        raise Altium365Error("kind is symbol or footprint")
+    name, id_field = UPDATE[kind]
+    return name, (
+        "mutation($id: ID!, $fileId: String!, $relativePath: String!, $note: String) { "
+        + name + "(input: { " + id_field + ": $id, releaseNote: $note, files: "
+        "{ fileId: $fileId, relativePath: $relativePath } }) { errors { message } id } }")
+
+
+#: Per kind: the mutation moving every component that uses a symbol or
+#: footprint to its latest revision, and its id input.
+UPGRADE = {"symbol": ("desUpgradeComponentsToLatestSymbol", "symbolId"),
+           "footprint": ("desUpgradeComponentsToLatestFootprint", "footprintId")}
+
+
+def upgrade_operation(kind: str, item_id: str, component_name: str = "") -> tuple[str, str]:
+    """(schema field, operation) moving components to the latest revision of a
+    symbol or footprint, optionally only the component named."""
+    if kind not in UPGRADE:
+        raise Altium365Error("kind is symbol or footprint")
+    if not item_id:
+        raise Altium365Error("an item id is needed")
+    name, id_field = UPGRADE[kind]
+    spec: dict = {id_field: item_id}
+    if component_name.strip():
+        spec["componentFilter"] = {"name": {"eq": component_name.strip()}}
+    return name, ("mutation { " + name + "(input: " + gql_value(spec) + ") { errors "
+                  "{ message } upgradedCount failedCount totalProcessed "
+                  "upgradedComponentIds failedComponentIds } }")
 
 
 def life_cycle_operation(kind: str, item_id: str, transition_id: str,
