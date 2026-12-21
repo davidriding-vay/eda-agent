@@ -44,7 +44,7 @@ SESSION = {
     # dispatcher itself).
     "EdRecord", "EdPending", "EdNoteSerial", "EdSeq", "EdJournalFailed",
     "EdQuiet",
-    "RunOutJobsOpened", "SavePassSeen", "SaveScope", "CleanLeftAlone",
+    "RemovedProjectDocs", "RunOutJobsOpened", "SavePassSeen", "SaveScope", "CleanLeftAlone",
     # Caches and counters kept across requests.
     "LastCompileTick", "LastCompiledProject", "WriteSerial", "CompiledAtSerial",
     "CommandSerial", "LoopStartTick", "DocOwners", "CastErrorCount",
@@ -60,6 +60,8 @@ SESSION = {
     # The tool call holding the turn, and when its last command finished.
     "HoldCall", "HoldStartTick", "LastDoneTick", "JustPicked",
     # Dashboard.
+    "AltiumUiLanguage", "CurrentUiLanguage", "LanguageMode", "LastNoticeText",
+    "CopyCommandDone",
     "HidePingsFlag", "OnlySlowFlag", "AlwaysOnTopFlag", "PausedFlag",
     "RenewRequested", "SpinnerFrame", "InFlightCommand", "InFlightStartMs",
     "InFlightActive", "FilterText", "PerfNames", "PerfCountStrs",

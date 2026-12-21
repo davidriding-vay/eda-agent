@@ -68,7 +68,7 @@ This is **not** a batch tool that opens a project, runs a script, and exits. It'
 - **Deferred save for speed**: mutations mark documents as modified in memory; disk writes happen on explicit `app_save_all`, and `app_detach` saves the documents that were edited. A clean document is never rewritten, and edits are not slowed by a save each
 - **Two dashboards**: an in-Altium floating status window (status, request count, per-command performance, command log, Detach button) and a browser-based **web dashboard** (`127.0.0.1:8766`) for design review - datasheet / MPN / footprint coverage gauges, an actionable issue queue, component / net drill-in, one-click cross-probe into Altium, light / dark theme. The whole project view loads in one bundled IPC round-trip (`project.dashboard_snapshot`); the web dashboard auto-starts with the MCP server
 - **DelphiScript trap linter**: `scripts/altium/lint.py` (wired into `build.py`) scans the Pascal sources for known parser hazards - `Cardinal()` casts, malformed hex literals, empty `.Add('')` arguments, braces inside comments, fixed-size arrays as function locals, reserved-word identifiers - and fails the build before a bad deploy
-- **Activity logs**: every command is appended to `workspace/activity.log` (one CSV line per command: timestamp, duration, command name, status, response size and the full response). The bridge also writes `bridge_trace.log` for IPC-level diagnostics
+- **Activity logs**: every command is appended to `workspace/activity.log` (one CSV line per command: timestamp, duration, command name, status, response size and the first 200 characters of the response). With `EDA_AGENT_REPLY_DIR` naming a folder, every reply is also written there whole, one JSON file per call with its command and parameters. The bridge also writes `bridge_trace.log` for IPC-level diagnostics
 - **Bulk-tool nudge**: when a singular tool is hit 2 to 3 times in 10 s, the response carries a `_hint_bulk` field pointing at the batch variant. Clients that missed the bulk tool in the docstring learn about it at runtime
 - **Design agent surface**: MCP tools (`design_get_discipline`, `design_snapshot_inventory`, `design_validate_plan`, `design_audit_schematic`, `design_validate`) that let an MCP-client LLM produce a structured `DesignPlan` JSON, audit the drawn sheet for layout problems, and validate ERC + connectivity. Datasheet-first, NDA-isolated by construction
 - **Schematics drawn from a hand template**: the LLM plans the sheet the way an engineer draws it, every coordinate on the grid (rails as straight wires, capacitors hanging to ground, a divider whose midpoint runs straight to its pin), writing wires through pin anchors such as `U1.EN`. `sch_preview_template` checks the template and draws it to a PNG without touching the sheet; `sch_draw_template` places the parts, reads their pins back, checks the wiring against those pins and the plan's nets, refuses a short or a misplaced part before the first wire, then draws the wires, power ports and labels and stamps the part data. On EasyEDA, `easyeda_emit_template` and `easyeda_emit_template_connections` do the same in two passes
@@ -158,6 +158,25 @@ python -m eda_agent install-scripts
 ```
 
 Default destination: wherever Altium already loads the script project from (its Global Projects list, for every Altium version installed), or `%USERPROFILE%\EDA Agent\scripts\` the first time. Use `--dest PATH` to put it elsewhere; Altium still talks to the same workspace either way. `eda-agent health` reports a registration that points at a missing file.
+
+#### Start the bridge on demand
+
+For on-demand startup on Windows, set `EDA_AGENT_ALTIUM_SCRIPT_PROJECT` in
+the MCP client's server environment to the absolute path of the installed
+`Altium_API.PrjScr`. Open Altium as usual and call `app_attach` or a tool that
+sends a design command. The first such call starts the polling script if needed and waits
+for a reply before sending the design command. Subsequent calls use the same
+polling loop. `app_get_report` can check an existing connection without
+starting the script.
+
+If Altium already has an EDA Agent script project registered, deploy the
+scripts to that directory or replace the old Global Projects entry before
+switching the configured path. Altium can otherwise load the registered
+copy when asked to run another.
+
+For a dedicated workspace, set both `EDA_AGENT_POINTER_FILE` and
+`EDA_AGENT_WORKSPACE` when installing the scripts and when starting the
+MCP server. Use a separate script directory for that workspace.
 
 #### Start the bridge without global registration
 

@@ -6040,6 +6040,14 @@ Begin
                 Continue;
             End;
 
+            { Routed copper only: a line on a mechanical, keep-out or overlay }
+            { layer is not a trace, nor is the hatching of a pour.            }
+            If (Not ILayer.IsSignalLayer(Obj.Layer)) Or PourOwnsPrim(Obj) Then
+            Begin
+                Obj := Iterator.NextPCBObject;
+                Continue;
+            End;
+
             SegLen := 0;
             If Obj.ObjectId = eTrackObject Then
             Begin
@@ -13708,46 +13716,31 @@ End;
 { PCB_GetUnroutedNets - Get nets with unrouted connections (ratsnest lines)  }
 {..............................................................................}
 
-{ Have Altium re-derive the ratsnest of every net that has a connection   }
-{ line, as it does after an edit. Boards whose nets were all joined were  }
-{ reported with open connections, a routed public board with 25 on GND:   }
-{ the stored lines had not been brought up to date. Kept apart and run    }
-{ only when asked: AnalyzeNet had not been called                         }
-{ from a script here, and a build without it fails this call alone.        }
+{ Have Altium re-derive the ratsnest of every net on the board, as it does }
+{ after an edit. Stored lines go out of date both ways: a routed board     }
+{ read 25 open connections on GND, and a net whose line was gone read as  }
+{ joined. Every net, not only those with a line: a net without one could  }
+{ never get it back. Kept apart and run only when asked: a build         }
+{ without AnalyzeNet fails this call alone.                                }
 Procedure ReanalyzeConnectedNets(Board : IPCB_Board);
 Var
     Iter : IPCB_BoardIterator;
-    Conn : IPCB_Connection;
     Net : IPCB_Net;
-    Names : TStringList;
-    I : Integer;
 Begin
-    Names := TStringList.Create;
     Iter := Board.BoardIterator_Create;
     Try
-        Iter.AddFilter_ObjectSet(MkSet(eConnectionObject));
+        Iter.AddFilter_ObjectSet(MkSet(eNetObject));
         Iter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
         Iter.AddFilter_Method(eProcessAll);
-        Conn := Iter.FirstPCBObject;
-        While Conn <> Nil Do
+        Net := Iter.FirstPCBObject;
+        While Net <> Nil Do
         Begin
-            Try
-                If Conn.Net <> Nil Then
-                Begin
-                    If Names.IndexOf(Conn.Net.Name) < 0 Then Names.Add(Conn.Net.Name);
-                End;
-            Except End;
-            Conn := Iter.NextPCBObject;
+            Try Board.AnalyzeNet(Net); Except End;
+            Net := Iter.NextPCBObject;
         End;
     Finally
         Board.BoardIterator_Destroy(Iter);
     End;
-    For I := 0 To Names.Count - 1 Do
-    Begin
-        Net := FindNetByName(Board, Names[I]);
-        If Net <> Nil Then Board.AnalyzeNet(Net);
-    End;
-    Names.Free;
 End;
 
 Function PCB_GetUnroutedNets(Params : String; RequestId : String) : String;
@@ -13838,43 +13831,72 @@ Begin
 End;
 
 {..............................................................................}
-{ PolygonAreaSqMils - Compute a polygon's outline area in SQUARE MILS via the  }
-{ shoelace formula over its line vertices. Altium's IPCB_Polygon.AreaSize is   }
-{ unreliable (it can exceed the bounding box) and IPCB_Polygon.GeometricPolygon }
-{ is undeclared in this script binding, so this vertex sum is the trustworthy   }
-{ area. CRITICAL: convert each coord to mils (/ 10000.0, a REAL division)       }
-{ BEFORE multiplying -- raw internal coords (~2e7) overflow 32-bit integer      }
+{ PolygonAreaSqMils - Compute a polygon's outline area in SQUARE MILS by the   }
+{ shoelace formula. An arc edge is walked in steps of at most 2 degrees from    }
+{ its start vertex to the next one, so a rounded or arc-sided pour counts its   }
+{ bulge. IPCB_Polygon.GeometricPolygon is undeclared in this script binding.    }
+{ CRITICAL: convert each coord to mils (/ 10000.0, a REAL division) BEFORE      }
+{ multiplying -- raw internal coords (~2e7) overflow 32-bit integer             }
 { multiplication and yield garbage.                                            }
 {..............................................................................}
 
 Function PolygonAreaSqMils(Poly : IPCB_Polygon) : Double;
 Var
-    I, N : Integer;
-    Ax, Ay, Bx, By, Sum : Double;
+    I, K, N, Steps : Integer;
+    Vx, Vy, Cx, Cy, Rr, A1, A2, Sweep, Ang, Sx, Sy, ToRad : Double;
+    PrevX, PrevY, FirstX, FirstY, Qx, Qy, Sum : Double;
+    IsFwd : Boolean;
 Begin
     Result := 0;
     N := 0;
     Try N := Poly.PointCount; Except End;
     If N < 3 Then Exit;
+    ToRad := 3.14159265358979 / 180.0;
     Sum := 0;
+    PrevX := 0; PrevY := 0; FirstX := 0; FirstY := 0;
     For I := 0 To N - 1 Do
     Begin
         Try
-            Ax := Poly.Segments[I].vx / 10000.0;
-            Ay := Poly.Segments[I].vy / 10000.0;
-            If I < N - 1 Then
+            Vx := Poly.Segments[I].vx / 10000.0;
+            Vy := Poly.Segments[I].vy / 10000.0;
+            If I = 0 Then
             Begin
-                Bx := Poly.Segments[I + 1].vx / 10000.0;
-                By := Poly.Segments[I + 1].vy / 10000.0;
+                FirstX := Vx; FirstY := Vy;
             End
             Else
+                Sum := Sum + (PrevX * Vy - Vx * PrevY);
+            PrevX := Vx; PrevY := Vy;
+            If Poly.Segments[I].Kind <> ePolySegmentLine Then
             Begin
-                Bx := Poly.Segments[0].vx / 10000.0;
-                By := Poly.Segments[0].vy / 10000.0;
+                Cx := Poly.Segments[I].cx / 10000.0;
+                Cy := Poly.Segments[I].cy / 10000.0;
+                A1 := Poly.Segments[I].Angle1;
+                A2 := Poly.Segments[I].Angle2;
+                Rr := Sqrt((Vx - Cx) * (Vx - Cx) + (Vy - Cy) * (Vy - Cy));
+                Sweep := A2 - A1;
+                While Sweep < 0 Do Sweep := Sweep + 360.0;
+                While Sweep >= 360.0 Do Sweep := Sweep - 360.0;
+                If Sweep = 0 Then Sweep := 360.0;
+                { The arc runs from this vertex to the next: from Angle1 when  }
+                { its Angle1 end sits on this vertex, else from Angle2 back.   }
+                Sx := Cx + Rr * Cos(A1 * ToRad);
+                Sy := Cy + Rr * Sin(A1 * ToRad);
+                IsFwd := (Sx - Vx) * (Sx - Vx) + (Sy - Vy) * (Sy - Vy) < Rr * Rr * 0.0001 + 1e-12;
+                Steps := Trunc(Sweep / 2.0);
+                If Steps < 2 Then Steps := 2;
+                For K := 1 To Steps - 1 Do
+                Begin
+                    If IsFwd Then Ang := A1 + Sweep * K / Steps
+                    Else Ang := A2 - Sweep * K / Steps;
+                    Qx := Cx + Rr * Cos(Ang * ToRad);
+                    Qy := Cy + Rr * Sin(Ang * ToRad);
+                    Sum := Sum + (PrevX * Qy - Qx * PrevY);
+                    PrevX := Qx; PrevY := Qy;
+                End;
             End;
-            Sum := Sum + (Ax * By - Bx * Ay);
         Except End;
     End;
+    Sum := Sum + (PrevX * FirstY - FirstX * PrevY);
     Result := Abs(Sum) / 2.0;
 End;
 
@@ -15390,6 +15412,7 @@ Var
     Iterator : IPCB_BoardIterator;
     Obj : IPCB_Primitive;
     TrkObj : IPCB_Track;
+    ArcObj : IPCB_Arc;
     Outline : IPCB_BoardOutline;
     LayerStack : IPCB_LayerStack_V7;
     LayerObj : IPCB_LayerObject_V7;
@@ -15398,7 +15421,7 @@ Var
     TrackCount, ViaCount, PadCount, CompCount : Integer;
     FillCount, TextCount, PolyCount, ConnCount : Integer;
     LayerCount : Integer;
-    TotalTraceLen, DX, DY : Double;
+    TotalTraceLen, DX, DY, Sweep : Double;
     BoardWidth, BoardHeight, BoardArea : Double;
 Begin
     Board := GetPCBBoardAnywhere(0);
@@ -15418,9 +15441,11 @@ Begin
     ConnCount := 0;
     TotalTraceLen := 0;
 
-    // Count all object types in a single pass
+    { Count all object types in a single pass. The trace length is routed  }
+    { copper only, tracks and arcs on signal layers: a line on a mechanical, }
+    { keep-out or overlay layer is not a trace, nor is a pour's hatching.   }
     Iterator := Board.BoardIterator_Create;
-    Iterator.AddFilter_ObjectSet(MkSet(eTrackObject, eViaObject, ePadObject,
+    Iterator.AddFilter_ObjectSet(MkSet(eTrackObject, eArcObject, eViaObject, ePadObject,
         eComponentObject, eFillObject, eTextObject, ePolyObject, eConnectionObject));
     Iterator.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
     Iterator.AddFilter_Method(eProcessAll);
@@ -15432,9 +15457,25 @@ Begin
         Begin
             Inc(TrackCount);
             TrkObj := Obj;
-            DX := CoordToMilsF(TrkObj.X2) - CoordToMilsF(TrkObj.X1);
-            DY := CoordToMilsF(TrkObj.Y2) - CoordToMilsF(TrkObj.Y1);
-            TotalTraceLen := TotalTraceLen + Sqrt(DX * DX + DY * DY);
+            If ILayer.IsSignalLayer(TrkObj.Layer) And (Not PourOwnsPrim(Obj)) Then
+            Begin
+                DX := CoordToMilsF(TrkObj.X2) - CoordToMilsF(TrkObj.X1);
+                DY := CoordToMilsF(TrkObj.Y2) - CoordToMilsF(TrkObj.Y1);
+                TotalTraceLen := TotalTraceLen + Sqrt(DX * DX + DY * DY);
+            End;
+        End
+        Else If Obj.ObjectId = eArcObject Then
+        Begin
+            ArcObj := Obj;
+            Try
+                If ILayer.IsSignalLayer(ArcObj.Layer) And (Not PourOwnsPrim(Obj)) Then
+                Begin
+                    Sweep := ArcObj.EndAngle - ArcObj.StartAngle;
+                    If Sweep <= 0 Then Sweep := Sweep + 360;
+                    TotalTraceLen := TotalTraceLen
+                        + CoordToMilsF(ArcObj.Radius) * Sweep * 3.14159265358979 / 180.0;
+                End;
+            Except End;
         End
         Else If Obj.ObjectId = eViaObject Then Inc(ViaCount)
         Else If Obj.ObjectId = ePadObject Then Inc(PadCount)
@@ -17731,6 +17772,51 @@ Begin
         + '"net":"' + EscapeJsonString(NetStr) + '"}');
 End;
 
+{ Primitives a component holds besides its designator and comment texts:     }
+{ none means no footprint came with it.                                       }
+Function ComponentPrimitiveCount(Comp : IPCB_Component) : Integer;
+Var
+    It : IPCB_GroupIterator;
+    P : IPCB_Primitive;
+    N : Integer;
+Begin
+    N := 0;
+    It := Comp.GroupIterator_Create;
+    Try
+        It.AddFilter_ObjectSet(MkSet(ePadObject, eTrackObject, eArcObject, eFillObject,
+            eRegionObject, eComponentBodyObject, eViaObject));
+        P := It.FirstPCBObject;
+        While P <> Nil Do
+        Begin
+            N := N + 1;
+            P := It.NextPCBObject;
+        End;
+    Finally
+        Comp.GroupIterator_Destroy(It);
+    End;
+    Result := N;
+End;
+
+{ Load a footprint into a new component. FileName names the PcbLib itself;  }
+{ SourceComponentLibrary names a component library (IntLib, DbLib) and      }
+{ finds the footprint by name among the installed libraries, so it is the  }
+{ second try. False when neither brought any primitive.                     }
+Function LoadFootprintInto(Comp : IPCB_Component; Footprint, LibRef, LibPath : String) : Boolean;
+Var
+    Loaded : Boolean;
+Begin
+    Try Comp.LoadFromLibrary('FootPrint=' + Footprint + '|FileName=' + LibPath); Except End;
+    If ComponentPrimitiveCount(Comp) = 0 Then
+    Begin
+        Try
+            Comp.LoadFromLibrary('SourceLibReference=' + LibRef + '|FootPrint=' + Footprint
+                + '|SourceComponentLibrary=' + LibPath);
+        Except End;
+    End;
+    Loaded := ComponentPrimitiveCount(Comp) > 0;
+    Result := Loaded;
+End;
+
 {..............................................................................}
 { PCB_PlaceComponent - Place a footprint from a PcbLib directly onto the      }
 { board, WITHOUT an ECO. This is the scriptable substitute for Design >       }
@@ -17818,9 +17904,13 @@ Begin
         End;
 
         Comp.Board := Board;
-        LoadStr := 'SourceLibReference=' + LibRef + '|FootPrint=' + Footprint
-                 + '|SourceComponentLibrary=' + LibPath;
-        Comp.LoadFromLibrary(LoadStr);
+        If Not LoadFootprintInto(Comp, Footprint, LibRef, LibPath) Then
+        Begin
+            PCBServer.DestroyPCBObject(Comp);
+            Result := BuildErrorResponse(RequestId, 'FOOTPRINT_NOT_FOUND',
+                'No footprint ' + Footprint + ' was loaded from ' + LibPath + '; nothing was placed');
+            Exit;
+        End;
         { Side, then turn, then origin: the origin is assigned last so it }
         { lands exactly, whatever the side and the turn did to it.      }
         Comp.Layer := CompLayer;
@@ -17990,7 +18080,7 @@ Var
     Net : IPCB_Net;
     PlacementsStr, BoardPathStr, OnePlace, Remaining, LoadStr : String;
     Footprint, LibPath, LibRef, Designator, Comment, LayerStr : String;
-    UniqueIdStr, PadNetsStr, PadName, NetName, BadLayers : String;
+    UniqueIdStr, PadNetsStr, PadName, NetName, BadLayers, MissingFp : String;
     PlacedCount, FailedCount, SepPos, LabelsOff : Integer;
     X, Y : Double;
     Rotation : Double;
@@ -17998,6 +18088,7 @@ Var
 Begin
     BoardPathStr  := ExtractJsonValue(Params, 'board_path');
     PlacementsStr := ExtractJsonValue(Params, 'placements');
+    MissingFp := '';
     LabelsOff := 0;
     Board := ResolvePCBBoard(BoardPathStr);
     If Board = Nil Then
@@ -18069,9 +18160,15 @@ Begin
             End;
 
             Comp.Board := Board;
-            LoadStr := 'SourceLibReference=' + LibRef + '|FootPrint=' + Footprint
-                     + '|SourceComponentLibrary=' + LibPath;
-            Comp.LoadFromLibrary(LoadStr);
+            If Not LoadFootprintInto(Comp, Footprint, LibRef, LibPath) Then
+            Begin
+                PCBServer.DestroyPCBObject(Comp);
+                FailedCount := FailedCount + 1;
+                If MissingFp = '' Then MissingFp := Footprint
+                Else If Pos(Footprint, MissingFp) = 0 Then
+                    MissingFp := MissingFp + ', ' + Footprint;
+                Continue;
+            End;
             { Side, then turn, then origin: the origin is assigned last so it }
             { lands exactly, whatever the side and the turn did to it.      }
             Comp.Layer := CompLayer;
@@ -18127,6 +18224,7 @@ Begin
         '{"placed":' + IntToStr(PlacedCount)
         + ',"failed":' + IntToStr(FailedCount)
         + ',"unknown_layers":"' + EscapeJsonString(BadLayers) + '"'
+        + ',"missing_footprints":"' + EscapeJsonString(MissingFp) + '"'
         + ',"label_layers_unknown":' + IntToStr(LabelsOff)
         + ',"total":' + IntToStr(PlacedCount + FailedCount) + '}');
 End;
